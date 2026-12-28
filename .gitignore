@@ -98,3 +98,5 @@ pnpm-debug.log*
 
 # SQLite
 *.sqlite3
+
+.django-stub-gen/
