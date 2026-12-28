@@ -4,7 +4,7 @@ This is the React 19 frontend for the template. It provides the user-facing acco
 
 ## What this app includes
 
-- React 19 + Vite + Tailwind CSS 4 + Framer Motion
+- React 19 + Vite + Tailwind CSS 3 + Framer Motion
 - React Router based public and authenticated routes
 - Cookie-backed auth state synchronized with backend profile data
 - Register, verify email, login, forgot password, change password, profile, and logout flows
@@ -146,7 +146,7 @@ This is the React 19 frontend for the template. It provides the user-facing acco
 
 ## Styling and Layout
 
-- The app uses Tailwind CSS 4 utilities from `src/index.css`
+- The app uses Tailwind CSS 3 utilities from `src/index.css`
 - `src/index.css` sets the global dark theme, typography, smooth scrolling, and base body styling
 - Framer Motion powers the page transitions and message animations
 

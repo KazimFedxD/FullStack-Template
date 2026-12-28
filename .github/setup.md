@@ -28,7 +28,7 @@ Before asking any question, the AI agent MUST read and internalize:
 - `README.md`, `INSTRUCTIONS.md`, `TODO.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE` — current template copy that must be replaced.
 - `docker-compose.yml` — orchestrates `db` (PostgreSQL 16), `redis` (Redis 7), `backend` (Django/ASGI), `celery`, `celery-beat`, `frontend` (Vite dev), `nginx` (reverse proxy on 80/443).
 - `backend/` — Django 5.2 service (apps: `api`, `usermanagement`, `utils`; Django project package: `backend/`).
-- `frontend/` — React 19 + Vite 7 SPA (ESM, Tailwind 4, Framer Motion, React Router 7).
+- `frontend/` — React 19 + Vite 7 SPA (ESM, Tailwind 3, Framer Motion, React Router 7).
 - `nginx/nginx.conf` — proxies `/` → Vite, `/api/` and `/sitemap.xml` and `/robots.txt` → Django.
 - `certs/` — empty; place TLS material here if running HTTPS locally.
 - `.github/` — PR/issue templates, `instructions/` (logging and email template standards).
@@ -57,7 +57,7 @@ Before asking any question, the AI agent MUST read and internalize:
 - `frontend/src/pages/` — `HomePage`, `LoginPage`, `RegisterPage`, `VerifyPage`, `ForgotPasswordPage`, `ChangePasswordPage`, `ProfilePage`, `NotFoundPage`.
 - `frontend/public/` — contains leftover Create-React-App artifacts (`index.html` with "React App", `manifest.json`, `logo192.png`, `logo512.png`, `favicon.ico`, `robots.txt`) that must be replaced.
 - `frontend/index.html` — Vite entry; `<title>` is `FullStack Template` and must be customized.
-- `frontend/src/index.css` — Tailwind 4 dark theme baseline (no customization needed for setup).
+- `frontend/src/index.css` — Tailwind 3 dark theme baseline (no customization needed for setup).
 - `frontend/eslint.config.js` — flat config; do not modify.
 - `frontend/tailwind.config.js`, `frontend/postcss.config.js` — Tailwind/PostCSS config; do not modify.
 
