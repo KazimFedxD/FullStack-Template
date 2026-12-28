@@ -1,18 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ title }}</title>
+    <style>
+{% include "styles.css" %}
+    </style>
+</head>
+<body>
+    <div class="storm-texture"></div>
     <div class="container">
-        <h1>{title}</h1>
-        <p>{intro}</p>
-        <div class="code">{code}</div>
+        <h1>{{ title }}</h1>
+        <p>{{ intro }}</p>
+        <div class="code">{{ code }}</div>
         <p>If you prefer, use the button below to continue in the app:</p>
-        <a href="{button_url}" class="button">{button_label}</a>
+        <a href="{{ button_url }}" class="button">{{ button_label }}</a>
         <div class="info">
-            <strong>Destination:</strong> {masked_email}<br>
+            <strong>Destination:</strong> {{ masked_email }}<br>
             <strong>Security Note:</strong><br>
-            {security_note}
+            {{ security_note }}
         </div>
         <div class="footer">
-            <p>Best regards,<br>The {app_name} Team</p>
+            <p>Best regards,<br>The {{ app_name }} Team</p>
             <p style="margin-top: 16px;">
-                <a href="{base_url}" class="link">{base_url}</a>
+                <a href="{{ base_url }}" class="link">{{ base_url }}</a>
             </p>
         </div>
     </div>

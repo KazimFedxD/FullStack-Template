@@ -43,7 +43,7 @@ Before asking any question, the AI agent MUST read and internalize:
 - `backend/api/` — public endpoints (sitemap, robots, contact, patches, is_admin) and `Patch` model + `sync_patches` management command.
 - `backend/usermanagement/` — custom user model `AuthAcc`, cookie-JWT middleware, register/login/logout/verify/reset/change/delete views, `VerificationToken` cache flow.
 - `backend/utils/` — `mail` (SMTP), `error_handler`, `encryption` (Fernet), `permissions` (`IsStaff`, `IsAdmin`, `APIKeyPermission`), `cache`, `consumer` (Channels scaffolding), `sanitizer`.
-- `backend/email_templates/` — `base.html` (shared CSS) and `verify_email.html` (used by `usermanagement` flows).
+- `backend/email_templates/` — `styles.css` (centralized shared CSS) and standalone Jinja2 templates such as `verify_email.html` (used by `usermanagement` flows).
 - `backend/patches/0.0.1.json` — sample patch record. `sync_patches` reads every `*.json` in this directory.
 - `backend/requirements.txt` and `backend/pyproject.toml` declare all Python dependencies (managed with `uv`; `uv.lock` is checked in).
 
@@ -109,7 +109,7 @@ Ask the questions below, grouped and prioritized. Ask **only the questions neede
 
 ### Group 7 — Branding & assets
 19. **Logos & favicon** — drop into `frontend/public/` (replace `favicon.ico`, `logo192.png`, `logo512.png`) and `frontend/src/components/AuthPageShell.jsx` badge.
-20. **Theme colors** — the dark theme in `frontend/src/index.css` and `backend/email_templates/base.html` is shared; confirm or supply new tokens.
+20. **Theme colors** — the dark theme in `frontend/src/index.css` and `backend/email_templates/styles.css` is shared; confirm or supply new tokens.
 21. **Nav copy & page titles** — confirm `HomePage.jsx`, `AuthPageShell.jsx`, and `frontend/index.html` titles.
 
 ### Group 8 — Optional template knobs
@@ -170,7 +170,7 @@ Create untracked env files by copying the examples. Never commit them.
 ### 3.4 Django backend tuning
 - `backend/backend/settings.py` — leave as-is; values come from env. If the human wants stricter defaults, edit `CORS_ALLOWED_ORIGINS`, `ALLOWED_HOSTS`, and `CACHES["default"]["KEY_PREFIX"]` (all currently env-driven).
 - `backend/api/views/general.py` — replace the default `SEO_CANONICAL_BASE_URL = "https://teachback.net"` with the project's canonical URL. Update `SITEMAP_PUBLIC_PATHS` to the project's public routes.
-- `backend/email_templates/base.html` and `backend/email_templates/verify_email.html` — update the visible `app_name` references to the new product name.
+- `backend/email_templates/styles.css` and `backend/email_templates/verify_email.html` — adjust shared theme tokens in `styles.css` and email copy in `verify_email.html` if needed (`app_name` is injected dynamically at render time).
 - `backend/patches/0.0.1.json` — replace title, summary, and `changes` with the new project's initial release notes. Optionally add a new patch file.
 - `backend/usermanagement/views.py` — `VERIFICATION_COPY` block contains template-specific copy ("Continue Reset", "Continue Change", etc.). Adjust the user-facing strings if desired.
 - `backend/backend/asgi.py` — leave the empty `URLRouter([])` unless the human is adding a websocket route.
@@ -216,7 +216,7 @@ The AI agent MUST obey these rules at all times:
 2. **No unrelated edits.** Do not refactor code, reformat files, rename apps, or change the auth model unless the human explicitly asks.
 3. **Preserve code style.** Match the surrounding style (Python: PEP 8 + the file's existing conventions; React: ESLint flat config in `frontend/eslint.config.js`).
 4. **Preserve the logging standard.** Per `.github/instructions/LOGGING_STANDARDS.instruction.md`, every backend function and view should already be logging; do not delete log statements.
-5. **Preserve the email template standard.** Per `.github/instructions/adding_email_templates.instructions.md`, add new CSS classes only inside `<style>` in `base.html`; do not duplicate styles.
+5. **Preserve the email template standard.** Per `.github/instructions/adding_email_templates.instructions.md`, put shared CSS classes in `backend/email_templates/styles.css` and include them in complete Jinja2 HTML templates via `{% include "styles.css" %}`.
 6. **Do not edit `*.Dockerfile` or `.dockerignore`** unless the human requests it.
 7. **Do not edit the runtime code** in `backend/api/`, `backend/usermanagement/`, `backend/utils/`, `backend/backend/celery.py`, `backend/backend/asgi.py`, `backend/backend/wsgi.py`, or `frontend/src/utils/api.js`, `frontend/src/utils/auth.js` — these are part of the contract.
 8. **Never commit secrets** to `.env.example` or any tracked file. Real secrets go only into untracked `.env` files.

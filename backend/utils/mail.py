@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dotenv import load_dotenv
+from pathlib import Path
 import os
 import logging
 from typing import Any
@@ -8,11 +9,26 @@ from typing import Any
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email_validator import EmailNotValidError, validate_email
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 import smtplib
 
 logger = logging.getLogger("utils")
 
 load_dotenv()
+
+EMAIL_TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "email_templates"
+
+
+def _finalize_template_value(value: Any) -> Any:
+    return "" if value is None else value
+
+
+_jinja_env = Environment(
+    loader=FileSystemLoader(EMAIL_TEMPLATES_DIR),
+    autoescape=select_autoescape(["html", "xml"]),
+    undefined=StrictUndefined,
+    finalize=_finalize_template_value,
+)
 
 
 SENDER = os.getenv("EMAIL")
@@ -63,17 +79,15 @@ def sendmail(receiver: str, subject: str, html: str) -> bool:
     
 
 def get_template(template_name: str, **kwargs: Any) -> str:
-    """Get Email Template and populate with kwargs
-    
+    """Render a Jinja2 HTML email template with the provided context.
+
     Args:
-        template_name: Name of the template file (without .html extension)
-        **kwargs: Variables to populate in the template
-        
+        template_name: Name of the template file in email_templates/ (with or without .html)
+        **kwargs: Variables to populate in the template (all referenced variables must exist)
+
     Returns:
-        str: Populated HTML template
+        str: Rendered HTML template
     """
-    with open("email_templates/base.html", "r") as f:
-        base_template = f.read()
-    with open(f"email_templates/{template_name}.html", "r") as f:
-        template = f.read()
-    return base_template + template.format(**kwargs)
+    filename = template_name if template_name.endswith(".html") else f"{template_name}.html"
+    template = _jinja_env.get_template(filename)
+    return template.render(**kwargs)
