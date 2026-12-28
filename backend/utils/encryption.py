@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from cryptography.fernet import Fernet
-from dotenv import load_dotenv
-import os
 import logging
+import os
+
+from cryptography.fernet import Fernet, InvalidToken
+from dotenv import load_dotenv
 
 load_dotenv()
 
 logger = logging.getLogger("utils")
+security_logger = logging.getLogger("security")
 
 ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
 
@@ -18,29 +20,25 @@ if not ENCRYPTION_KEY:
         f.write(f"\nENCRYPTION_KEY={key.decode()}")
     ENCRYPTION_KEY = key.decode()
 
-def encrypt(text: str) -> str:
-    """Encrypt text using Fernet encryption
-    
-    Args:
-        text (str): The text to be encrypted
 
-    Returns:
-        str: Encrypted text
-    """
-    fernet = Fernet(ENCRYPTION_KEY)
-    encrypted = fernet.encrypt(text.encode()).decode()
-    return encrypted
+def encrypt(text: str) -> str:
+    """Encrypt text using Fernet encryption."""
+    try:
+        fernet = Fernet(ENCRYPTION_KEY)
+        return fernet.encrypt(text.encode()).decode()
+    except Exception:
+        logger.exception("Failed to encrypt payload")
+        raise
 
 
 def decrypt(text: str) -> str:
-    """Decrypt text using Fernet encryption
-    
-    Args:
-        text (str): The text to be decrypted
-
-    Returns:
-        str: Decrypted text
-    """
-    fernet = Fernet(ENCRYPTION_KEY)
-    decrypted = fernet.decrypt(text.encode()).decode()
-    return decrypted
+    """Decrypt text using Fernet encryption."""
+    try:
+        fernet = Fernet(ENCRYPTION_KEY)
+        return fernet.decrypt(text.encode()).decode()
+    except InvalidToken:
+        security_logger.warning("Decryption failed: invalid or tampered Fernet token")
+        raise
+    except Exception:
+        logger.exception("Unexpected error during decryption")
+        raise

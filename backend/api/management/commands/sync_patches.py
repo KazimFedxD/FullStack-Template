@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from django.conf import settings
@@ -9,6 +10,8 @@ from django.core.management.base import BaseCommand, CommandError
 
 from api.models import Patch
 from api.utils import VersionParseError, parse_version_string
+
+logger = logging.getLogger("api")
 
 
 class Command(BaseCommand):
@@ -49,8 +52,13 @@ class Command(BaseCommand):
             f"Patch sync complete. created={created}, skipped={skipped}, errors={errors}"
         )
         if errors:
+            logger.warning(summary)
             self.stdout.write(self.style.WARNING(summary))
+        elif created:
+            logger.info(summary)
+            self.stdout.write(self.style.SUCCESS(summary))
         else:
+            logger.debug(summary)
             self.stdout.write(self.style.SUCCESS(summary))
 
     def _resolve_patch_directory(self, provided: str | None) -> Path:
@@ -60,6 +68,7 @@ class Command(BaseCommand):
             patch_dir = (Path(settings.BASE_DIR) / "patches").resolve()
 
         if not patch_dir.exists() or not patch_dir.is_dir():
+            logger.error("Patch directory does not exist or is not a directory: %s", patch_dir)
             raise CommandError(
                 f"Patch directory does not exist or is not a directory: {patch_dir}"
             )
@@ -115,6 +124,7 @@ class Command(BaseCommand):
             ValueError,
             VersionParseError,
         ) as exc:
+            logger.error("Patch sync failed for %s: %s", file_path.name, exc)
             self.stderr.write(self.style.ERROR(f"[error] {file_path.name}: {exc}"))
             return "error"
 

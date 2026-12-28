@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import logging
-
 from django.conf import settings
 from django_ratelimit.decorators import ratelimit
 from rest_framework import status
@@ -14,8 +12,6 @@ from api.models import Patch
 from api.serializers import PatchDetailSerializer, PatchListItemSerializer
 from api.utils import VersionParseError, parse_version_string
 from utils.error_handler import ErrorType, error_response, handle_exception, success_response
-
-logger = logging.getLogger("api")
 
 __all__ = ["patches_list", "patches_detail"]
 

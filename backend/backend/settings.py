@@ -57,11 +57,8 @@ SIMPLE_JWT = {
 # Application definition
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
-    "django.contrib.messages",
-    "django.contrib.staticfiles",
     "rest_framework_simplejwt.token_blacklist",
     "rest_framework",
     "django_celery_beat",
@@ -70,6 +67,7 @@ INSTALLED_APPS = [
     "channels",
     
     "api",
+    "admin",
     
     "usermanagement",
 
@@ -84,7 +82,6 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "usermanagement.middleware.CookieJWTAuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -99,7 +96,6 @@ TEMPLATES = [
             "context_processors": [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
-                "django.contrib.messages.context_processors.messages",
             ],
         },
     },
@@ -216,6 +212,7 @@ CELERY_BEAT_SCHEDULE = {
 
 }
 CELERY_TIMEZONE = "UTC"
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 
 # ==========================================
 # RATE LIMITING CONFIGURATION
@@ -230,4 +227,6 @@ from .ratelimit_config import RATE_LIMITS, RATELIMIT_VIEW
 # LOGGING CONFIGURATION
 # ==========================================
 
-from .logging_config import LOGGING
+from .logging_config import build_logging_config
+
+LOGGING = build_logging_config(BASE_DIR, DEBUG)

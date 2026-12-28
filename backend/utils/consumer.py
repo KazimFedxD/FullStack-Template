@@ -59,13 +59,15 @@ class WSConsumer(AsyncWebsocketConsumer):
                     self.logger.warning(f"Unknown event type received: {event_type}")
                     return await self.send_error("Unknown event type")
 
-                self.logger.debug(f"Received event: {event_type} with data: {data}")
+                self.logger.debug(
+                    "Received event: %s (keys=%s)", event_type, list(data.keys())
+                )
 
                 await handler(data)
 
             except json.JSONDecodeError as e:
-                self.logger.error(f"Invalid JSON received: {str(e)}")
+                self.logger.warning("Invalid JSON received on WebSocket: %s", e)
                 return await self.send_error("Invalid JSON format")
             except Exception as e:
-                self.logger.error(f"Error processing message: {str(e)}", exc_info=True)
+                self.logger.exception("Error processing WebSocket message: %s", e)
                 return await self.send_error("Error processing message")

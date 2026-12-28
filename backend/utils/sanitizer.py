@@ -20,11 +20,24 @@ Audio Validation:
 """
 
 from __future__ import annotations
-import re
+
 import logging
+import re
 from typing import Any
 
 logger = logging.getLogger("utils")
+security_logger = logging.getLogger("security")
+
+
+def mask_email(email: str) -> str:
+    """Mask an email address for PII-safe logging and audit trails."""
+    if not email:
+        return ""
+    local_part, _, domain = str(email).partition("@")
+    if not domain:
+        return "***"
+    visible = local_part[:1] or "*"
+    return f"{visible}***@{domain}"
 
 # Note: SQL injection is prevented by Django ORM's parameterized queries.
 # We don't need regex patterns for SQL injection detection.
@@ -85,7 +98,20 @@ def sanitize_text(
     # Check for XSS patterns
     for pattern in XSS_PATTERNS:
         if re.search(pattern, text, re.IGNORECASE):
-            logger.error(f"Potential XSS attack detected in {field_name}: {text[:100]}")
+            security_logger.warning(
+                "Potential XSS attack detected in %s: %s", field_name, text[:100]
+            )
+            try:
+                from admin.services import AuditEventType, AuditOutcome, record_audit_event
+
+                record_audit_event(
+                    AuditEventType.XSS_DETECTED,
+                    outcome=AuditOutcome.WARNING,
+                    path="sanitizer",
+                    metadata={"field_name": field_name},
+                )
+            except Exception:
+                pass
             raise ValueError(f"Invalid HTML/JavaScript detected in {field_name}")
 
     # Strip HTML tags if not allowed
@@ -179,7 +205,7 @@ def sanitize_json_payload(
 
     payload_str = json.dumps(payload)
     if len(payload_str) > max_size:
-        logger.error(f"Payload too large: {len(payload_str)} bytes")
+        logger.warning("Payload too large: %d bytes (max=%d)", len(payload_str), max_size)
         raise ValueError("Payload too large")
 
     # Validate event type if present
@@ -262,12 +288,12 @@ def validate_audio_bytes(audio_bytes: bytes, check_header: bool = False) -> bool
         True if valid, False otherwise
     """
     if not isinstance(audio_bytes, bytes):
-        logger.error("Audio data is not bytes type")
+        logger.warning("Audio data is not bytes type")
         return False
 
     # Check size limits
     if len(audio_bytes) > MAX_AUDIO_CHUNK_SIZE:
-        logger.error(f"Audio chunk too large: {len(audio_bytes)} bytes")
+        logger.warning("Audio chunk too large: %d bytes", len(audio_bytes))
         return False
 
     if len(audio_bytes) == 0:
@@ -311,6 +337,7 @@ def validate_grade_level(grade_level: Any) -> int:
 
 
 __all__ = [
+    "mask_email",
     "sanitize_text",
     "sanitize_topic",
     "validate_event_type",

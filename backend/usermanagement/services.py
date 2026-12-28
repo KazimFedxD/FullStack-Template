@@ -1,18 +1,15 @@
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from utils.sanitizer import mask_email
+
 from .models import AuthAcc, VerificationToken
 
-
-def mask_email(email: str) -> str:
-    local_part, _, domain = email.partition("@")
-    if not domain:
-        return email
-    visible = local_part[:1] or "*"
-    return f"{visible}***@{domain}"
+logger = logging.getLogger("usermanagement")
 
 
 def serialize_user(user: AuthAcc) -> dict[str, Any]:
@@ -39,7 +36,20 @@ def revoke_user_sessions(user: AuthAcc) -> int:
         try:
             BlacklistedToken.objects.get_or_create(token=outstanding_token)
             revoked += 1
-        except Exception:
-            continue
+        except Exception as exc:
+            logger.warning(
+                "Failed to blacklist token %s for user_id=%s: %s",
+                getattr(outstanding_token, "id", "unknown"),
+                user.id,
+                exc,
+            )
 
     return revoked
+
+
+__all__ = [
+    "issue_verification_token",
+    "mask_email",
+    "revoke_user_sessions",
+    "serialize_user",
+]

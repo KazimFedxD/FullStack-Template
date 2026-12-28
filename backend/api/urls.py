@@ -18,6 +18,8 @@ urlpatterns = [
     
     # App endpoints
     path("auth/", include("usermanagement.urls")),
+    path("admin/", include("admin.urls")),
+    
     path("contact/", contact, name="contact"),
 
     # API endpoints

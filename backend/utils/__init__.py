@@ -15,6 +15,7 @@ from .error_handler import (
     ErrorType
 )
 from .permissions import IsStaff, IsAdmin, APIKeyPermission
+from .sanitizer import mask_email
 
 __all__ = [
     # Encryption
@@ -38,4 +39,7 @@ __all__ = [
     'IsStaff',
     'IsAdmin',
     'APIKeyPermission',
+
+    # Sanitization / masking
+    'mask_email',
 ]

@@ -24,22 +24,30 @@ All logs are stored in `backend/logs/` (automatically created):
 | File | Purpose | Format | Rotation | Level |
 |------|---------|--------|----------|-------|
 | `django.log` | General application logs | Verbose (human-readable) | 15MB, 10 backups | INFO+ |
-| `errors.log` | Error-only logs | JSON (machine-parseable) | 10MB, 10 backups | ERROR |
-| `security.log` | Auth/permissions warnings | Verbose | 5MB, 5 backups | WARNING+ |
-| `api.log` | API-specific operations | Verbose | 10MB, 10 backups | INFO+ |
-| `celery.log` | Background task logs | Verbose | 10MB, 5 backups | INFO+ |
-| `database.log` | SQL queries (DEBUG only) | Verbose | 20MB, 3 backups | DEBUG |
+| `errors.log` | All application & framework errors | JSON (machine-parseable) | 10MB, 10 backups | ERROR+ |
+| `security.log` | Auth, rate-limit, permission, XSS & security warnings | JSON (machine-parseable) | 5MB, 5 backups | WARNING+ |
+| `api.log` | API operations & HTTP request logs (`api`, `api.requests`) | JSON (machine-parseable) | 10MB, 10 backups | INFO+ |
+| `celery.log` | Background worker, beat & task lifecycle logs | Verbose (human-readable) | 10MB, 5 backups | INFO+ |
+| `database.log` | SQL queries (`DEBUG=True` only; lazily opened) | Verbose (human-readable) | 20MB, 3 backups | DEBUG |
+
+In addition to rotating files, authentication and security incidents are persisted to the database in `admin.AuditLog` via `admin.services.record_audit_event(...)` and can be queried read-only by staff users via `GET /api/admin/audit-logs/`.
 
 ### Available Loggers
 
 ```python
 import logging
 
-logger = logging.getLogger('api')            # For API app
-logger = logging.getLogger('usermanagement') # For auth/user operations
-logger = logging.getLogger('celery')         # For Celery tasks
-# Add your app-specific loggers here
+logger = logging.getLogger('api')            # API app operations -> api.log, django.log, errors.log
+logger = logging.getLogger('api.requests')   # HTTP RequestLoggingMiddleware -> api.log, django.log, errors.log
+logger = logging.getLogger('usermanagement') # Auth/user lifecycle -> django.log, security.log (WARN+), errors.log
+logger = logging.getLogger('admin')          # Admin & audit operations -> django.log, security.log (WARN+), errors.log
+logger = logging.getLogger('security')       # Security incidents (failed auth, rate limits, permissions, XSS) -> security.log, django.log, errors.log
+logger = logging.getLogger('celery')         # Celery tasks & signals -> celery.log, errors.log
+logger = logging.getLogger('utils')          # Shared utilities -> django.log, errors.log
+logger = logging.getLogger('backend')        # Core backend modules -> django.log, errors.log
 ```
+
+Every configured logger (plus the `root` fallback logger at `WARNING`) routes `ERROR` and `CRITICAL` records to `errors.log`. All `RotatingFileHandler`s use `encoding='utf-8'` and `delay=True`.
 
 ---
 
@@ -230,15 +238,15 @@ def process_batch(item_ids):
 
 ## Request Logging Middleware
 
-**Automatic logging for all HTTP requests** (already configured in `backend/backend/middleware.py`):
+**Automatic logging for all HTTP requests** (configured in `backend/backend/middleware.py` using the `api.requests` logger):
 
-- Logs request method, path, user, IP, status code, duration
+- Logs request method, path, masked user (`utils.sanitizer.mask_email`), user ID, real client IP (`X-Forwarded-For` → `X-Real-IP` → `REMOTE_ADDR`), status code, and duration as structured `extra` JSON fields
 - Automatically categorizes log level based on response status:
-  - **INFO**: 2xx, 3xx success responses
-  - **WARNING**: 4xx client errors
-  - **ERROR**: 5xx server errors
+  - **INFO**: 2xx, 3xx success responses (skips noisy 2xx/3xx crawler/static/auth-poll paths: `/favicon.ico`, `/robots.txt`, `/sitemap.xml`, `/api/robots.txt`, `/api/sitemap.xml`, `/static/*`, `/api/auth/user/authenticated/`)
+  - **WARNING**: 4xx client errors (logged for all paths)
+  - **ERROR**: 5xx server errors (logged for all paths -> `api.log`, `django.log`, and `errors.log`)
 
-**You don't need to manually log basic request info** - the middleware handles this.
+**You don't need to manually log basic request info or routine read-only GET endpoints** - the middleware handles HTTP request logging. Always mask email addresses with `utils.sanitizer.mask_email()` before writing to logs or `AuditLog`.
 
 ---
 

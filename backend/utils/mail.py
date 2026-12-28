@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-from dotenv import load_dotenv
-from pathlib import Path
-import os
 import logging
-from typing import Any
-
+import os
+import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
 from email_validator import EmailNotValidError, validate_email
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
-import smtplib
+
+from utils.sanitizer import mask_email
 
 logger = logging.getLogger("utils")
 
@@ -36,28 +38,26 @@ S_PASS = os.getenv("EMAIL_PASS")
 EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", 465))
 
-if not SENDER or not S_PASS:
-    logger.warning("Email or Email Password not set in .env file")
-
 
 def sendmail(receiver: str, subject: str, html: str) -> bool:
-    """Send an email using SMTP
-    
+    """Send an email using SMTP.
+
     Args:
         receiver: Email address of the recipient
         subject: Subject of the email
         html: HTML content of the email
-        
+
     Returns:
         bool: True if email sent successfully, False otherwise
     """
     if not SENDER or not S_PASS:
+        logger.error("Email send attempted but EMAIL/EMAIL_PASS are not configured")
         raise ValueError("Email and Password not set in .env file")
     try:
         v = validate_email(receiver)
         receiver = v.email
     except EmailNotValidError as e:
-        logger.debug(e)
+        logger.warning("Cannot send email to invalid address %s: %s", mask_email(receiver), e)
         return False
     try:
         msg = MIMEMultipart("alternative")
@@ -72,11 +72,12 @@ def sendmail(receiver: str, subject: str, html: str) -> bool:
             smtp.login(SENDER, S_PASS)
             smtp.sendmail(SENDER, receiver, msg.as_string())
             smtp.quit()
+        logger.info("Email sent to %s (subject=%r)", mask_email(receiver), subject)
         return True
-    except Exception as e:
-        logger.error(f"Failed to send email to {receiver}: {e}")
+    except Exception:
+        logger.exception("Failed to send email to %s (subject=%r)", mask_email(receiver), subject)
         return False
-    
+
 
 def get_template(template_name: str, **kwargs: Any) -> str:
     """Render a Jinja2 HTML email template with the provided context.

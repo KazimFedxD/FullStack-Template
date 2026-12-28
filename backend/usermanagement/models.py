@@ -17,10 +17,11 @@ import string
 import logging
 
 from utils.cache import CustomCache
+from utils.sanitizer import mask_email
 
 verification_cache = CustomCache(prefix="verification_token:", default_timeout=600)
 
-logger = logging.getLogger(__name__)
+security_logger = logging.getLogger("security")
 
 VERIFICATION_REASONS = (
     "email_verification",
@@ -104,6 +105,12 @@ class VerificationToken:
                 usertoken.del_self()
                 return True
             else:
+                security_logger.warning(
+                    "Verification token reason mismatch for user_id=%s (expected=%s actual=%s)",
+                    getattr(user, "pk", None),
+                    reason,
+                    usertoken.reason,
+                )
                 raise ValueError("Invalid Reason")
         return False
 
@@ -180,7 +187,23 @@ class AuthAccManager(BaseUserManager):
     ) -> AuthAcc:
         extra.setdefault("is_staff", True)
         extra.setdefault("is_superuser", True)
-        return self.create_user(email, username, password, **extra)
+        user = self.create_user(email, username, password, **extra)
+        security_logger.warning(
+            "Superuser created: %s (ID: %s)", mask_email(user.email), user.id
+        )
+        try:
+            from admin.services import AuditEventType, AuditOutcome, record_audit_event
+
+            record_audit_event(
+                AuditEventType.SUPERUSER_CREATED,
+                outcome=AuditOutcome.WARNING,
+                user=user,
+                email=user.email,
+                metadata={"created_user_id": str(user.id)},
+            )
+        except Exception:
+            pass
+        return user
 
     def get_by_natural_key(self, email: str) -> AuthAcc:
         return self.get(email=email)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import os
 from urllib.parse import quote
 
 from django.conf import settings
@@ -10,6 +12,11 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from admin.services import AuditEventType, AuditOutcome, record_audit_event
+from utils.error_handler import ErrorType, error_response, handle_exception, success_response
+from utils.mail import get_template, sendmail
+from utils.sanitizer import mask_email
 
 from .models import AuthAcc, VerificationToken, authenticate
 from .serializers import (
@@ -22,14 +29,10 @@ from .serializers import (
     ProfileUpdateSerializer,
     VerificationRequestSerializer,
 )
-from .services import issue_verification_token, mask_email, revoke_user_sessions, serialize_user
-from utils.error_handler import ErrorType, error_response, handle_exception, success_response
-from utils.mail import get_template, sendmail
-
-import logging
-import os
+from .services import issue_verification_token, revoke_user_sessions, serialize_user
 
 logger = logging.getLogger("usermanagement")
+security_logger = logging.getLogger("security")
 
 APP_NAME = os.getenv("APP_NAME", "Template")
 BASE_URL = os.getenv("BASE_URL", "http://localhost").rstrip("/")
@@ -94,11 +97,20 @@ def _send_verification_email(user: AuthAcc, reason: str) -> str:
         raise ValueError(f"Unable to send {details['title'].lower()} email")
 
     logger.info(
-        "Verification email sent to %s for reason=%s",
+        "Verification email sent to %s (ID: %s) reason=%s",
         mask_email(user.email),
+        user.id,
         reason,
     )
     return token
+
+
+def _verify_code(user: AuthAcc, code: str, reason: str) -> bool:
+    """Validate a verification code without letting missing/expired tokens bubble as 500s."""
+    try:
+        return bool(VerificationToken.check(user, code, reason))
+    except ValueError:
+        return False
 
 
 def _auth_response(user: AuthAcc, message: str, status_code: int = status.HTTP_200_OK):
@@ -123,33 +135,45 @@ def _clear_auth_cookies(response):
 def register(request: Request):
     """Register a new user and send an email verification code."""
     try:
-        logger.info("Registration attempt for %s", mask_email(request.data.get("email", "")))
-
         if request.user.is_authenticated:
-            logger.warning(
-                "Registration attempt by already authenticated user: %s",
+            security_logger.warning(
+                "Registration attempt by already authenticated user: %s (ID: %s)",
                 mask_email(request.user.email),
+                request.user.id,
             )
             return error_response(
                 ErrorType.BAD_REQUEST,
                 "You are already logged in",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         serializer = AuthAccSerializer(data=request.data)
         if not serializer.is_valid():
-            logger.warning("Registration validation failed: %s", serializer.errors)
+            logger.warning(
+                "Registration validation failed for %s: %s",
+                mask_email(request.data.get("email", "")),
+                serializer.errors,
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Registration validation failed",
                 details={"validation_errors": serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user = serializer.create(serializer.validated_data)
         _send_verification_email(user, "email_verification")
 
-        logger.info("User registered successfully: %s", mask_email(user.email))
+        logger.info("User registered successfully: %s (ID: %s)", mask_email(user.email), user.id)
+        record_audit_event(
+            AuditEventType.REGISTER,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+        )
         return success_response(
             "Registration successful. Check your email for the verification code.",
             data={
@@ -175,24 +199,37 @@ def login(request: Request):
     try:
         email = request.data.get("email")
         password = request.data.get("password")
-        logger.info("Login attempt for %s", mask_email(email or ""))
 
         if request.user.is_authenticated:
-            logger.warning(
-                "Login attempt by already authenticated user: %s",
+            security_logger.warning(
+                "Login attempt by already authenticated user: %s (ID: %s)",
                 mask_email(request.user.email),
+                request.user.id,
             )
             return error_response(
                 ErrorType.BAD_REQUEST,
                 "You are already logged in",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         if not email or not password:
+            security_logger.warning(
+                "Login attempt with missing credentials for %s",
+                mask_email(email or ""),
+            )
+            record_audit_event(
+                AuditEventType.LOGIN_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                email=email or "",
+                request=request,
+                metadata={"reason": "missing_credentials"},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Email and password are required",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         try:
@@ -200,13 +237,37 @@ def login(request: Request):
         except ValueError:
             user = AuthAcc.objects.filter(email=email).first()
             if not user:
+                security_logger.warning(
+                    "Failed login attempt for %s (invalid credentials)",
+                    mask_email(email),
+                )
+                record_audit_event(
+                    AuditEventType.LOGIN_FAILED,
+                    outcome=AuditOutcome.FAILURE,
+                    email=email,
+                    request=request,
+                    metadata={"reason": "invalid_credentials"},
+                )
                 return error_response(
                     ErrorType.AUTHENTICATION_ERROR,
                     "Invalid credentials",
                     status_code=status.HTTP_400_BAD_REQUEST,
+                    log_error=False,
                 )
 
+            security_logger.warning(
+                "Unverified user login attempt: %s (ID: %s)",
+                mask_email(user.email),
+                user.id,
+            )
             _send_verification_email(user, "email_verification")
+            record_audit_event(
+                AuditEventType.LOGIN_UNVERIFIED,
+                outcome=AuditOutcome.WARNING,
+                user=user,
+                email=user.email,
+                request=request,
+            )
             return success_response(
                 "Your account is not verified yet. We sent a new verification code.",
                 data={"verification_required": True, "user": serialize_user(user)},
@@ -214,10 +275,22 @@ def login(request: Request):
             )
 
         if not user:
+            security_logger.warning(
+                "Failed login attempt for %s (invalid credentials)",
+                mask_email(email),
+            )
+            record_audit_event(
+                AuditEventType.LOGIN_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                email=email,
+                request=request,
+                metadata={"reason": "invalid_credentials"},
+            )
             return error_response(
                 ErrorType.AUTHENTICATION_ERROR,
                 "Invalid credentials",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user.set_last_login()
@@ -240,7 +313,14 @@ def login(request: Request):
             samesite="Lax",
         )
 
-        logger.info("User logged in successfully: %s", mask_email(user.email))
+        logger.info("User logged in successfully: %s (ID: %s)", mask_email(user.email), user.id)
+        record_audit_event(
+            AuditEventType.LOGIN_SUCCESS,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+        )
         return response
     except Exception as exc:
         return handle_exception(exc, "User login", "Failed to log in. Please try again.")
@@ -255,17 +335,26 @@ def resend_verification(request: Request):
     try:
         serializer = VerificationRequestSerializer(data=request.data)
         if not serializer.is_valid():
+            logger.warning("Resend verification validation failed: %s", serializer.errors)
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Email is required",
                 details={"validation_errors": serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         email = serializer.validated_data["email"]
         user = AuthAcc.objects.filter(email=email).first()
         if user and not user.verified:
             _send_verification_email(user, "email_verification")
+        else:
+            logger.debug(
+                "Resend verification no-op for %s (exists=%s verified=%s)",
+                mask_email(email),
+                bool(user),
+                bool(user and user.verified),
+            )
 
         return success_response(
             "If an account exists for that email, a verification code has been sent.",
@@ -289,35 +378,66 @@ def verify(request: Request):
         token = request.query_params.get("code")
         reason = request.query_params.get("reason", "email_verification")
 
-        logger.info("Email verification attempt for %s", mask_email(email or ""))
-
         if reason not in VERIFICATION_COPY:
+            security_logger.warning("Unsupported verification flow requested: reason=%s", reason)
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                email=email or "",
+                request=request,
+                metadata={"reason": "unsupported_flow", "requested_reason": reason},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Unsupported verification flow.",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         if not email or not token:
+            security_logger.warning(
+                "Email verification missing parameters for %s",
+                mask_email(email or ""),
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Email and verification code are required",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user = AuthAcc.objects.filter(email=email).first()
         if not user:
+            security_logger.warning(
+                "Email verification attempted for unknown account: %s",
+                mask_email(email),
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                email=email,
+                request=request,
+                metadata={"reason": "user_not_found"},
+            )
             return error_response(
                 ErrorType.NOT_FOUND,
                 "User not found",
                 status_code=status.HTTP_404_NOT_FOUND,
+                log_error=False,
             )
 
         if reason != "email_verification":
+            security_logger.warning(
+                "Email verification called with non-email reason=%s for %s (ID: %s)",
+                reason,
+                mask_email(user.email),
+                user.id,
+            )
             return error_response(
                 ErrorType.BAD_REQUEST,
                 "Use the password or delete workflow pages for this verification code.",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         if user.verified:
@@ -327,16 +447,37 @@ def verify(request: Request):
                 status_code=status.HTTP_200_OK,
             )
 
-        if not VerificationToken.check(user, token, "email_verification"):
+        if not _verify_code(user, token, "email_verification"):
+            security_logger.warning(
+                "Invalid or expired email verification code for %s (ID: %s)",
+                mask_email(user.email),
+                user.id,
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                user=user,
+                email=user.email,
+                request=request,
+                metadata={"reason": "invalid_or_expired_code", "flow": "email_verification"},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Invalid or expired verification code",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user.verified = True
         user.save(update_fields=["verified"])
-        logger.info("Email verified successfully for %s", mask_email(user.email))
+        logger.info("Email verified successfully for %s (ID: %s)", mask_email(user.email), user.id)
+        record_audit_event(
+            AuditEventType.EMAIL_VERIFIED,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+        )
         return success_response(
             "Email verified successfully",
             data={"verified": True, "user": serialize_user(user)},
@@ -355,17 +496,28 @@ def request_password_reset(request: Request):
     try:
         serializer = PasswordResetRequestSerializer(data=request.data)
         if not serializer.is_valid():
+            logger.warning("Password reset request validation failed: %s", serializer.errors)
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Email is required",
                 details={"validation_errors": serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         email = serializer.validated_data["email"]
         user = AuthAcc.objects.filter(email=email).first()
         if user:
             _send_verification_email(user, "password_reset")
+            record_audit_event(
+                AuditEventType.PASSWORD_RESET_REQUESTED,
+                outcome=AuditOutcome.SUCCESS,
+                user=user,
+                email=user.email,
+                request=request,
+            )
+        else:
+            logger.debug("Password reset request no-op for unknown email: %s", mask_email(email))
 
         return success_response(
             "If the account exists, we sent a password reset code.",
@@ -388,11 +540,17 @@ def reset_password(request: Request):
     try:
         serializer = PasswordResetConfirmSerializer(data=request.data)
         if not serializer.is_valid():
+            logger.warning(
+                "Password reset validation failed for %s: %s",
+                mask_email(request.data.get("email", "")),
+                serializer.errors,
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Password reset validation failed",
                 details={"validation_errors": serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         email = serializer.validated_data["email"]
@@ -400,26 +558,61 @@ def reset_password(request: Request):
         new_password = serializer.validated_data["new_password"]
         user = AuthAcc.objects.filter(email=email).first()
         if not user:
+            security_logger.warning(
+                "Password reset attempted for unknown account: %s",
+                mask_email(email),
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                email=email,
+                request=request,
+                metadata={"reason": "user_not_found", "flow": "password_reset"},
+            )
             return error_response(
                 ErrorType.NOT_FOUND,
                 "User not found",
                 status_code=status.HTTP_404_NOT_FOUND,
+                log_error=False,
             )
 
-        if not VerificationToken.check(user, code, "password_reset"):
+        if not _verify_code(user, code, "password_reset"):
+            security_logger.warning(
+                "Invalid or expired password reset code for %s (ID: %s)",
+                mask_email(user.email),
+                user.id,
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                user=user,
+                email=user.email,
+                request=request,
+                metadata={"reason": "invalid_or_expired_code", "flow": "password_reset"},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Invalid or expired verification code",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user.set_password(new_password)
         user.save()
         revoked = revoke_user_sessions(user)
         logger.info(
-            "Password reset completed for %s and revoked %s sessions",
+            "Password reset completed for %s (ID: %s); revoked %s sessions",
             mask_email(user.email),
+            user.id,
             revoked,
+        )
+        record_audit_event(
+            AuditEventType.PASSWORD_RESET_COMPLETED,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+            metadata={"revoked_sessions": revoked},
         )
         return success_response(
             "Password reset successfully. Please sign in again.",
@@ -443,6 +636,13 @@ def request_password_change(request: Request):
     try:
         user = request.user
         _send_verification_email(user, "password_change")
+        record_audit_event(
+            AuditEventType.PASSWORD_CHANGE_REQUESTED,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+        )
         return success_response(
             "We sent a password change code to your email address.",
             status_code=status.HTTP_200_OK,
@@ -462,33 +662,63 @@ def request_password_change(request: Request):
 def change_password(request: Request):
     """Change the authenticated user's password after verifying the code."""
     try:
+        user = request.user
         serializer = PasswordChangeConfirmSerializer(data=request.data)
         if not serializer.is_valid():
+            logger.warning(
+                "Password change validation failed for %s (ID: %s): %s",
+                mask_email(user.email),
+                user.id,
+                serializer.errors,
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Password change validation failed",
                 details={"validation_errors": serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
-        user = request.user
         code = serializer.validated_data["code"]
         new_password = serializer.validated_data["new_password"]
 
-        if not VerificationToken.check(user, code, "password_change"):
+        if not _verify_code(user, code, "password_change"):
+            security_logger.warning(
+                "Invalid or expired password change code for %s (ID: %s)",
+                mask_email(user.email),
+                user.id,
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                user=user,
+                email=user.email,
+                request=request,
+                metadata={"reason": "invalid_or_expired_code", "flow": "password_change"},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Invalid or expired verification code",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         user.set_password(new_password)
         user.save()
         revoked = revoke_user_sessions(user)
         logger.info(
-            "Password changed for %s and revoked %s sessions",
+            "Password changed for %s (ID: %s); revoked %s sessions",
             mask_email(user.email),
+            user.id,
             revoked,
+        )
+        record_audit_event(
+            AuditEventType.PASSWORD_CHANGED,
+            outcome=AuditOutcome.SUCCESS,
+            user=user,
+            email=user.email,
+            request=request,
+            metadata={"revoked_sessions": revoked},
         )
 
         response = success_response(
@@ -516,7 +746,7 @@ def user_profile(request: Request):
         user = request.user
 
         if request.method == "GET":
-            logger.info("Profile request for %s", mask_email(user.email))
+            logger.debug("Profile retrieved for %s (ID: %s)", mask_email(user.email), user.id)
             return success_response(
                 "Profile retrieved successfully",
                 data=serialize_user(user),
@@ -526,11 +756,18 @@ def user_profile(request: Request):
         if request.method == "PATCH":
             serializer = ProfileUpdateSerializer(instance=user, data=request.data, partial=True)
             if not serializer.is_valid():
+                logger.warning(
+                    "Profile update validation failed for %s (ID: %s): %s",
+                    mask_email(user.email),
+                    user.id,
+                    serializer.errors,
+                )
                 return error_response(
                     ErrorType.VALIDATION_ERROR,
                     "Profile update validation failed",
                     details={"validation_errors": serializer.errors},
                     status_code=status.HTTP_400_BAD_REQUEST,
+                    log_error=False,
                 )
 
             new_username = serializer.validated_data.get("username")
@@ -538,7 +775,15 @@ def user_profile(request: Request):
                 user.username = new_username
                 user.save(update_fields=["username"])
 
-            logger.info("Profile updated for %s", mask_email(user.email))
+            logger.info("Profile updated for %s (ID: %s)", mask_email(user.email), user.id)
+            record_audit_event(
+                AuditEventType.PROFILE_UPDATED,
+                outcome=AuditOutcome.SUCCESS,
+                user=user,
+                email=user.email,
+                request=request,
+                metadata={"updated_fields": ["username"] if new_username else []},
+            )
             return success_response(
                 "Profile updated successfully",
                 data=serialize_user(user),
@@ -547,25 +792,60 @@ def user_profile(request: Request):
 
         delete_serializer = DeleteAccountSerializer(data=request.data)
         if not delete_serializer.is_valid():
+            logger.warning(
+                "Account deletion validation failed for %s (ID: %s): %s",
+                mask_email(user.email),
+                user.id,
+                delete_serializer.errors,
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Account deletion validation failed",
                 details={"validation_errors": delete_serializer.errors},
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         code = delete_serializer.validated_data["code"]
-        if not VerificationToken.check(user, code, "account_delete"):
+        if not _verify_code(user, code, "account_delete"):
+            security_logger.warning(
+                "Invalid or expired account deletion code for %s (ID: %s)",
+                mask_email(user.email),
+                user.id,
+            )
+            record_audit_event(
+                AuditEventType.VERIFICATION_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                user=user,
+                email=user.email,
+                request=request,
+                metadata={"reason": "invalid_or_expired_code", "flow": "account_delete"},
+            )
             return error_response(
                 ErrorType.VALIDATION_ERROR,
                 "Invalid or expired verification code",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
+        user_id = str(user.id)
         user_email = user.email
         revoked = revoke_user_sessions(user)
         user.delete()
-        logger.info("Account deleted for %s after revoking %s sessions", mask_email(user_email), revoked)
+        logger.info(
+            "Account deleted for %s (ID: %s); revoked %s sessions",
+            mask_email(user_email),
+            user_id,
+            revoked,
+        )
+        record_audit_event(
+            AuditEventType.ACCOUNT_DELETED,
+            outcome=AuditOutcome.SUCCESS,
+            user=None,
+            email=user_email,
+            request=request,
+            metadata={"deleted_user_id": user_id, "revoked_sessions": revoked},
+        )
 
         response = success_response(
             "Account deleted successfully.",
@@ -588,6 +868,13 @@ def request_account_delete(request: Request):
     """Send an account deletion verification code to the authenticated user."""
     try:
         _send_verification_email(request.user, "account_delete")
+        record_audit_event(
+            AuditEventType.ACCOUNT_DELETE_REQUESTED,
+            outcome=AuditOutcome.SUCCESS,
+            user=request.user,
+            email=request.user.email,
+            request=request,
+        )
         return success_response(
             "We sent an account deletion code to your email address.",
             status_code=status.HTTP_200_OK,
@@ -605,26 +892,42 @@ def request_account_delete(request: Request):
 @ratelimit(key="ip", rate=settings.RATE_LIMITS["auth"]["logout"], method=["POST", "GET"])
 def logout(request: Request):
     """Logout the user by blacklisting the refresh token and clearing cookies."""
-    try:
-        user_info = request.user.email if request.user.is_authenticated else "Anonymous"
-        logger.info("Logout attempt by %s", mask_email(user_info) if user_info != "Anonymous" else user_info)
+    is_auth = bool(hasattr(request, "user") and request.user.is_authenticated)
+    actor_label = mask_email(request.user.email) if is_auth else "Anonymous"
+    actor_id = str(request.user.id) if is_auth else None
 
+    try:
         refresh_token = request.COOKIES.get("refresh_token") or request.data.get("refresh")
         response = success_response("Logged out successfully", status_code=status.HTTP_205_RESET_CONTENT)
         _clear_auth_cookies(response)
 
+        token_status = "none"
         if refresh_token:
             try:
                 RefreshToken(refresh_token).blacklist()
-                logger.info("User logged out successfully: %s", user_info)
+                token_status = "blacklisted"
+                logger.info("User logged out: %s (ID: %s)", actor_label, actor_id)
             except Exception:
-                logger.info("User logged out with an already invalid refresh token: %s", user_info)
+                token_status = "invalid_or_expired"
+                logger.info(
+                    "User logged out with invalid/expired refresh token: %s (ID: %s)",
+                    actor_label,
+                    actor_id,
+                )
         else:
-            logger.info("User logged out without a refresh token: %s", user_info)
+            logger.info("User logged out without refresh token: %s (ID: %s)", actor_label, actor_id)
 
+        record_audit_event(
+            AuditEventType.LOGOUT,
+            outcome=AuditOutcome.SUCCESS,
+            user=request.user if is_auth else None,
+            email=request.user.email if is_auth else "",
+            request=request,
+            metadata={"token_status": token_status},
+        )
         return response
-    except Exception as exc:
-        logger.error("Logout error for %s: %s", request.user if hasattr(request, "user") else "unknown", str(exc))
+    except Exception:
+        logger.exception("Logout error for %s (ID: %s)", actor_label, actor_id)
         response = success_response("Logged out successfully", status_code=status.HTTP_205_RESET_CONTENT)
         return _clear_auth_cookies(response)
 
@@ -637,19 +940,27 @@ def get_access_token(request: Request):
     try:
         from rest_framework_simplejwt.exceptions import TokenError
 
-        logger.info("Access token refresh attempt")
         refresh_token = request.COOKIES.get("refresh_token") or request.data.get("refresh")
 
         if not refresh_token:
+            security_logger.warning("Access token refresh rejected: missing refresh token")
+            record_audit_event(
+                AuditEventType.TOKEN_REFRESH_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                request=request,
+                metadata={"reason": "missing_refresh_token"},
+            )
             return error_response(
                 ErrorType.AUTHENTICATION_ERROR,
                 "Refresh token is required",
                 status_code=status.HTTP_400_BAD_REQUEST,
+                log_error=False,
             )
 
         try:
             refresh = RefreshToken(refresh_token)
             access_token = str(refresh.access_token)
+            logger.debug("Access token refreshed for user_id=%s", refresh.get("user_id"))
 
             response = success_response(
                 "Access token refreshed successfully",
@@ -666,11 +977,19 @@ def get_access_token(request: Request):
             )
             return response
         except TokenError as exc:
+            security_logger.warning("Access token refresh failed: %s", exc)
+            record_audit_event(
+                AuditEventType.TOKEN_REFRESH_FAILED,
+                outcome=AuditOutcome.FAILURE,
+                request=request,
+                metadata={"reason": "invalid_or_expired_token"},
+            )
             return error_response(
                 ErrorType.AUTHENTICATION_ERROR,
                 "Invalid or expired refresh token. Please log in again.",
                 details={"error": str(exc)},
                 status_code=status.HTTP_401_UNAUTHORIZED,
+                log_error=False,
             )
     except Exception as exc:
         return handle_exception(
@@ -707,7 +1026,7 @@ def is_admin(request: Request):
     try:
         user = request.user
         is_admin_user = user.is_staff or user.is_superuser
-        logger.info("Admin check for %s: %s", mask_email(user.email), is_admin_user)
+        logger.debug("Admin check for %s (ID: %s): %s", mask_email(user.email), user.id, is_admin_user)
         return success_response(
             "Admin status retrieved",
             data={"is_admin": is_admin_user},
