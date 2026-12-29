@@ -24,10 +24,14 @@ export function fetchAdminUsers(params = {}) {
 }
 
 export function updateAdminUser(userId, payload) {
-  return apiPatch(`${ADMIN_ENDPOINTS.users}${userId}/`, payload, {
-    requireAuth: true,
-    skipRetry: true,
-  });
+  return apiPatch(
+    ADMIN_ENDPOINTS.users,
+    { user_id: userId, ...payload },
+    {
+      requireAuth: true,
+      skipRetry: true,
+    },
+  );
 }
 
 export function fetchAuditLogs(params = {}) {

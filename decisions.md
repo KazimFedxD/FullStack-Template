@@ -54,3 +54,13 @@
 - **Adding a `last_active` timestamp column + request middleware write:** Rejected to avoid schema migrations and periodic DB writes on every authenticated request; `last_login` + `is_active` cover current needs.
 - **Trusting cached `user.is_staff` / `localStorage` for Admin navigation:** Rejected because cached flags do not reflect live privilege changes until a full profile refresh.
 - **Duplicating `<header>` markup across `HomePage`, `AuthPageShell`, and `AdminLayout`:** Rejected in favor of a single `TopNav` component so the conditional `Admin` link stays consistent everywhere.
+
+## 2026-12-29 19:32 — Consolidate admin user list and update into `AdminUsersView(APIView)` on `/api/admin/users/`
+**Decision:** Replace the two function-based views (`admin_users_list` and `admin_user_update`) and split routes (`/api/admin/users/` and `/api/admin/users/<uuid:user_id>/`) with a single DRF `AdminUsersView(APIView)` mounted at `path("users/", AdminUsersView.as_view(), name="admin_users")`, handling `GET` (paginated user listing) and `PATCH`/`PUT` (flag updates with required `user_id` UUID in the JSON payload), decorated per-method with `@method_decorator(ratelimit(...))`.
+**Why:**
+- Consolidates related REST verbs onto one cohesive class-based DRF view and one URL route (`/api/admin/users/`) with shared `permission_classes = [IsStaffOrAdmin]`.
+- Applying `@method_decorator(ratelimit(...))` on `get`/`patch`/`put` (rather than `dispatch`) guarantees DRF authentication and permissions execute before rate-limit key extraction.
+- Validating `user_id` in `AdminUserUpdateSerializer` provides consistent 400 validation errors for missing/malformed UUIDs while keeping the update handler (`_update_user`) shared cleanly across `PATCH` and `PUT`.
+**Rejected:**
+- **Keeping two separate FBV routes (`/users/` and `/users/<id>/`):** Rejected in favor of a single `APIView` endpoint handling both read and update verbs as requested.
+- **Decorating `dispatch()` with `ratelimit`:** Rejected because `dispatch()` runs before DRF `APIView.initial()`, which would evaluate rate-limit user keys before DRF authentication runs.
