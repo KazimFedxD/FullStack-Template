@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from usermanagement.models import AuthAcc
+
 from .models import AuditLog
 
 
@@ -23,3 +25,29 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class AdminUserSerializer(serializers.ModelSerializer):
+    is_admin = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = AuthAcc
+        fields = [
+            "id",
+            "username",
+            "email",
+            "verified",
+            "is_staff",
+            "is_superuser",
+            "is_admin",
+            "is_active",
+            "last_login",
+        ]
+        read_only_fields = fields
+
+
+class AdminUserUpdateSerializer(serializers.Serializer):
+    verified = serializers.BooleanField(required=False)
+    is_staff = serializers.BooleanField(required=False)
+    is_superuser = serializers.BooleanField(required=False)
+    is_active = serializers.BooleanField(required=False)

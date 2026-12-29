@@ -17,6 +17,7 @@ const API_ENDPOINTS = {
   refreshToken: '/api/auth/token/refresh/',
   profile: '/api/auth/user/profile/',
   profileDeleteRequest: '/api/auth/user/profile/delete/request/',
+  isAdmin: '/api/is_admin/',
 };
 
 export function normalizeUserPayload(payload) {
@@ -335,4 +336,12 @@ export async function confirmAccountDelete(payload) {
 
 export async function loadProfile() {
   return apiGet(API_ENDPOINTS.profile);
+}
+
+export async function checkIsAdmin() {
+  const result = await apiGet(API_ENDPOINTS.isAdmin, {
+    requireAuth: true,
+    skipRetry: true,
+  });
+  return Boolean(result.ok && result.data?.data?.is_admin === true);
 }

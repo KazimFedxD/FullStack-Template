@@ -1,5 +1,5 @@
-import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import TopNav from './TopNav';
 
 export default function AuthPageShell({
   badge = 'FullStack Template',
@@ -12,18 +12,7 @@ export default function AuthPageShell({
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(59,130,246,0.22),_transparent_32%),linear-gradient(135deg,_#020617_0%,_#081226_48%,_#020617_100%)] px-4 py-6 text-slate-100">
       <div className="mx-auto flex min-h-[calc(100vh-3rem)] w-full max-w-7xl flex-col justify-between gap-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-full border border-white/10 bg-white/5 px-5 py-3 backdrop-blur-xl">
-          <Link to="/" className="text-sm font-semibold uppercase tracking-[0.25em] text-slate-200">
-            {badge}
-          </Link>
-          <nav className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
-            <Link className="transition hover:text-white" to="/login">Login</Link>
-            <Link className="transition hover:text-white" to="/register">Register</Link>
-            <Link className="transition hover:text-white" to="/verify">Verify</Link>
-            <Link className="transition hover:text-white" to="/forgot-password">Forgot Password</Link>
-            <Link className="transition hover:text-white" to="/profile">Profile</Link>
-          </nav>
-        </header>
+        <TopNav brand={badge} />
 
         <main className="grid flex-1 gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
           <motion.section

@@ -43,3 +43,14 @@
 - **`LimitOffsetPagination`:** Rejected because page-numbered pagination (`page`, `total_pages`) maps more naturally to admin table UIs and no existing callers pass `limit`/`offset`.
 - **`CursorPagination`:** Rejected for now because audit log tables in this template don't yet need keyset pagination for deep offsets and lack direct page jumping; can be swapped in if offset scans become a bottleneck.
 - **Custom paginator class / global `REST_FRAMEWORK["DEFAULT_PAGINATION_CLASS"]`:** Rejected because only one endpoint currently paginates; configuring `PageNumberPagination` directly in `audit_logs_list` avoids premature abstraction and unexpected global response changes.
+
+## 2026-12-29 19:27 — Add frontend Admin Console with live `/api/is_admin/` gating and user management endpoints
+**Decision:** Add paginated user-management endpoints (`GET /api/admin/users/`, `PATCH /api/admin/users/<uuid:user_id>/`) to `backend/admin/views.py` using a shared `_paginate_queryset()` helper, enforce superuser-only privilege escalation guards and self-lockout blocks, record admin edits in `AuditLog` (`PROFILE_UPDATED` + `metadata.admin_action=True`), extract a shared `TopNav` showing the `Admin` link strictly when `GET /api/is_admin/` returns `true` (continuously re-checked via `AuthContext` polling, focus/visibility events, and `AdminRoute` mount verification), and build a sidebar-driven `/admin` console with `Users` (`/admin`, `/admin/users`) and `Audit Logs` (`/admin/logs`) tabs.
+**Why:**
+- Keeping `Admin` taskbar visibility and `/admin/*` route access tied exclusively to live `GET /api/is_admin/` responses ensures UI state never drifts from backend privileges and revokes access promptly without relying on stale `localStorage`.
+- Splitting staff vs. superuser update rules prevents non-superuser staff from self-promoting to superuser or modifying superuser accounts, while self-lockout checks prevent accidental loss of admin access.
+- Reusing existing `AuthAcc` fields (`last_login`, `is_active`, `verified`, `is_staff`, `is_superuser`) and `AuditEventType.PROFILE_UPDATED` delivers full user administration and auditability with zero schema migrations.
+**Rejected:**
+- **Adding a `last_active` timestamp column + request middleware write:** Rejected to avoid schema migrations and periodic DB writes on every authenticated request; `last_login` + `is_active` cover current needs.
+- **Trusting cached `user.is_staff` / `localStorage` for Admin navigation:** Rejected because cached flags do not reflect live privilege changes until a full profile refresh.
+- **Duplicating `<header>` markup across `HomePage`, `AuthPageShell`, and `AdminLayout`:** Rejected in favor of a single `TopNav` component so the conditional `Admin` link stays consistent everywhere.

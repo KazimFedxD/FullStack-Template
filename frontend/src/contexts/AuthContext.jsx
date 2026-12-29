@@ -1,8 +1,18 @@
 // AuthContext - manages authentication state across the app
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { getAccessToken, clearAuthData, logoutUser, getUserData, saveAuthData, fetchUserProfile } from '../utils/auth';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import {
+  getAccessToken,
+  clearAuthData,
+  logoutUser,
+  getUserData,
+  saveAuthData,
+  fetchUserProfile,
+  checkIsAdmin,
+} from '../utils/auth';
 import { useMessages } from './MessageContext';
+
+const ADMIN_POLL_INTERVAL_MS = 30000;
 
 const AuthContext = createContext(null);
 
@@ -18,7 +28,34 @@ export const AuthProvider = ({ children }) => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdminChecked, setIsAdminChecked] = useState(false);
+  const adminCheckSeqRef = useRef(0);
   const { showError } = useMessages();
+
+  const resetAdminState = useCallback(() => {
+    adminCheckSeqRef.current += 1;
+    setIsAdmin(false);
+    setIsAdminChecked(false);
+  }, []);
+
+  const refreshAdminStatus = useCallback(async () => {
+    const seq = ++adminCheckSeqRef.current;
+    try {
+      const allowed = await checkIsAdmin();
+      if (seq === adminCheckSeqRef.current) {
+        setIsAdmin(allowed);
+        setIsAdminChecked(true);
+      }
+      return allowed;
+    } catch {
+      if (seq === adminCheckSeqRef.current) {
+        setIsAdmin(false);
+        setIsAdminChecked(true);
+      }
+      return false;
+    }
+  }, []);
 
   const checkAuth = useCallback(async () => {
     setIsLoading(true);
@@ -52,6 +89,7 @@ export const AuthProvider = ({ children }) => {
         // Either no token or no user data - clear everything and set as unauthenticated
         setIsAuthenticated(false);
         setUser(null);
+        resetAdminState();
         if (!userData) {
           clearAuthData(); // Clear any partial data
         }
@@ -64,11 +102,12 @@ export const AuthProvider = ({ children }) => {
       });
       setIsAuthenticated(false);
       setUser(null);
+      resetAdminState();
       clearAuthData();
     } finally {
       setIsLoading(false);
     }
-  }, [showError]);
+  }, [resetAdminState, showError]);
 
   const login = useCallback((authData) => {
     // Save auth data to localStorage
@@ -102,17 +141,47 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setIsAuthenticated(false);
       setUser(null);
+      resetAdminState();
       // Force a re-check after logout
       setTimeout(() => {
         checkAuth();
       }, 100);
     }
-  }, [checkAuth, showError]);
+  }, [checkAuth, resetAdminState, showError]);
 
   // Check authentication on mount
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  // Continuously verify admin status from GET /api/is_admin/ while authenticated
+  useEffect(() => {
+    if (!isAuthenticated) {
+      resetAdminState();
+      return undefined;
+    }
+
+    refreshAdminStatus();
+
+    const intervalId = window.setInterval(refreshAdminStatus, ADMIN_POLL_INTERVAL_MS);
+    const handleFocus = () => {
+      refreshAdminStatus();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAdminStatus();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isAuthenticated, refreshAdminStatus, resetAdminState]);
 
   // Listen for storage events (for multi-tab sync)
   useEffect(() => {
@@ -130,6 +199,9 @@ export const AuthProvider = ({ children }) => {
     isAuthenticated,
     isLoading,
     user,
+    isAdmin,
+    isAdminChecked,
+    refreshAdminStatus,
     login,
     logout,
     checkAuth
