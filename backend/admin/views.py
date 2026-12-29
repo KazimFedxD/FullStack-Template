@@ -6,27 +6,28 @@ from django.conf import settings
 from django_ratelimit.decorators import ratelimit
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import NotFound
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from utils.error_handler import ErrorType, error_response, handle_exception, success_response
-from utils.permissions import IsStaff
+from utils.permissions import IsStaffOrAdmin
 
 from .models import AuditEventType, AuditLog, AuditOutcome
 from .serializers import AuditLogSerializer
 
-DEFAULT_LIMIT = 50
-MAX_LIMIT = 200
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, IsStaff])
+@permission_classes([IsStaffOrAdmin])
 @ratelimit(key="user", rate=settings.RATE_LIMITS["api"]["general"], method="GET")
 def audit_logs_list(request: Request) -> Response:
-    """Return read-only audit log entries for staff/admin users with optional filters."""
+    """Return paginated read-only audit log entries for staff/admin users with optional filters."""
     try:
-        queryset = AuditLog.objects.all()
+        queryset = AuditLog.objects.order_by("-created_at", "-id")
 
         event_type = request.query_params.get("event_type")
         if event_type:
@@ -67,32 +68,34 @@ def audit_logs_list(request: Request) -> Response:
         if ip_address:
             queryset = queryset.filter(ip_address=ip_address.strip())
 
-        raw_limit = request.query_params.get("limit")
-        if raw_limit is not None:
-            try:
-                limit = int(raw_limit)
-            except ValueError:
-                return error_response(
-                    ErrorType.VALIDATION_ERROR,
-                    "Invalid limit parameter; expected an integer.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    log_error=False,
-                )
-            if limit < 1:
-                return error_response(
-                    ErrorType.VALIDATION_ERROR,
-                    "Limit must be at least 1.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    log_error=False,
-                )
-            limit = min(limit, MAX_LIMIT)
-        else:
-            limit = DEFAULT_LIMIT
+        # ponytail: offset-based PageNumberPagination; switch to CursorPagination if deep-page scans slow down
+        paginator = PageNumberPagination()
+        paginator.page_size = DEFAULT_PAGE_SIZE
+        paginator.page_size_query_param = "page_size"
+        paginator.max_page_size = MAX_PAGE_SIZE
 
-        items = AuditLogSerializer(queryset[:limit], many=True).data
+        try:
+            page = paginator.paginate_queryset(queryset, request)
+        except NotFound:
+            return error_response(
+                ErrorType.NOT_FOUND,
+                "Invalid page.",
+                status_code=status.HTTP_404_NOT_FOUND,
+                log_error=False,
+            )
+
+        items = AuditLogSerializer(page, many=True).data
         return success_response(
             message="Audit logs retrieved successfully.",
-            data={"items": items, "count": len(items)},
+            data={
+                "items": items,
+                "count": paginator.page.paginator.count,
+                "page": paginator.page.number,
+                "page_size": paginator.get_page_size(request),
+                "total_pages": paginator.page.paginator.num_pages,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+            },
             status_code=status.HTTP_200_OK,
         )
     except Exception as exc:

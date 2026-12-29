@@ -32,3 +32,14 @@
 - **Storing `AuditLog` in `usermanagement`:** Rejected because the project introduces a dedicated `admin` app to own administrative/audit models and read-only admin endpoints.
 - **Keeping `RequestLoggingMiddleware` on `django.request` or embedding `json.dumps()` inside log messages:** Rejected because lowering `django.request` causes double logging with Django's internal handler, and `json.dumps()` inside message strings produces double-encoded JSON in `JsonFormatter`.
 - **Logging every read endpoint and crawler path at `INFO`:** Rejected because routine reads (`/robots.txt`, `/sitemap.xml`, `/api/auth/user/authenticated/`, `GET /api/auth/user/profile/`, `GET /api/is_admin/`, happy-path token refreshes) create high-volume noise without debugging value; 4xx/5xx on those paths remain logged.
+
+## 2026-12-29 19:08 — Add DRF `PageNumberPagination` to `GET /api/admin/audit-logs/`
+**Decision:** Replace manual `limit` slicing in `backend/admin/views.py::audit_logs_list` with DRF's built-in `PageNumberPagination` (`page`, `page_size`, default `50`, max `200`), deterministic `order_by("-created_at", "-id")`, 404 handling for `NotFound` invalid pages, and pagination metadata (`count`, `page`, `page_size`, `total_pages`, `next`, `previous`) inside the standard `success_response` envelope.
+**Why:**
+- Reuses DRF's built-in paginator (already installed) instead of hand-rolling offset/page parsing, clamping, and `next`/`previous` link building with preserved filter query params.
+- Deterministic `("-created_at", "-id")` ordering prevents duplicate/skipped rows across page boundaries when events share identical timestamps.
+- Explicitly catching `rest_framework.exceptions.NotFound` prevents out-of-range `?page=` requests from falling through `handle_exception` as HTTP 500.
+**Rejected:**
+- **`LimitOffsetPagination`:** Rejected because page-numbered pagination (`page`, `total_pages`) maps more naturally to admin table UIs and no existing callers pass `limit`/`offset`.
+- **`CursorPagination`:** Rejected for now because audit log tables in this template don't yet need keyset pagination for deep offsets and lack direct page jumping; can be swapped in if offset scans become a bottleneck.
+- **Custom paginator class / global `REST_FRAMEWORK["DEFAULT_PAGINATION_CLASS"]`:** Rejected because only one endpoint currently paginates; configuring `PageNumberPagination` directly in `audit_logs_list` avoids premature abstraction and unexpected global response changes.

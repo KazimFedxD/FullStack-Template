@@ -84,6 +84,17 @@ class IsAdmin(BasePermission):
             _log_permission_denied("IsAdmin", request)
         return allowed
 
+class IsStaffOrAdmin(BasePermission):
+    """
+    Custom permission to allow access to staff or admin users.
+    """
+
+    def has_permission(self, request: Request, view: Any) -> bool:
+        allowed = bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser))
+        if not allowed:
+            _log_permission_denied("IsStaffOrAdmin", request)
+        return allowed
+
 
 class APIKeyPermission(BasePermission):
     """
